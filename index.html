@@ -1,0 +1,926 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Paceometer</title>
+<meta name="description" content="Zeigt beim Fahren, wie lange ein Kilometer dauert, statt km/h.">
+<meta name="theme-color" content="#0f0e0b">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
+<style>
+@font-face { font-family: "Barlow Semi Condensed"; font-weight: 500; font-display: swap; src: url(fonts/barlow-semi-condensed-500.woff2) format("woff2"); }
+@font-face { font-family: "Barlow Semi Condensed"; font-weight: 700; font-display: swap; src: url(fonts/barlow-semi-condensed-700.woff2) format("woff2"); }
+@font-face { font-family: "Barlow"; font-weight: 400; font-display: swap; src: url(fonts/barlow-400.woff2) format("woff2"); }
+@font-face { font-family: "Barlow"; font-weight: 600; font-display: swap; src: url(fonts/barlow-600.woff2) format("woff2"); }
+
+/* Layout: Zifferblatt füllt die freie Fläche; Bordcomputer darunter (Hochformat) oder daneben (Querformat). */
+:root {
+  /* Tag: wie ein reflektierendes LCD, in der Sonne am besten lesbar */
+  --bg: #c6cdbd;
+  --face: #d5dbcc;
+  --ink: #12150f;
+  --scale: #1a1e16;
+  --muted: #4f5847;
+  --rule: #97a08d;
+  --needle: #c0151d;
+  --arc: #c0151d;
+  --btn: #b9c1ae;
+  --btn-on: #12150f;
+  --btn-on-ink: #d5dbcc;
+  --good: #2c6a27;
+  --warn: #855600;
+  --bad: #b0121a;
+  --display: "Barlow Semi Condensed", "Roboto Condensed", "Arial Narrow", system-ui, sans-serif;
+  --text: "Barlow", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    /* Nacht: bernsteinfarben beleuchtete Instrumente */
+    --bg: #0f0e0b; --face: #18160f; --ink: #f3e6cb; --scale: #ffb44a; --muted: #9b8d72;
+    --rule: #3b352a; --needle: #ff5a2c; --arc: #ff7a2c; --btn: #24201a; --btn-on: #ffb44a;
+    --btn-on-ink: #18160f; --good: #93d28c; --warn: #ffb44a; --bad: #ff6b57; color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0f0e0b; --face: #18160f; --ink: #f3e6cb; --scale: #ffb44a; --muted: #9b8d72;
+  --rule: #3b352a; --needle: #ff5a2c; --arc: #ff7a2c; --btn: #24201a; --btn-on: #ffb44a;
+  --btn-on-ink: #18160f; --good: #93d28c; --warn: #ffb44a; --bad: #ff6b57; color-scheme: dark;
+}
+
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html, body { height: 100%; margin: 0; }
+body {
+  background: var(--bg);
+  color: var(--ink);
+  font: 400 16px/1.45 var(--text);
+  -webkit-tap-highlight-color: transparent;
+  overscroll-behavior: none;
+  overflow: hidden;
+}
+button { font: inherit; color: inherit; cursor: pointer; }
+:focus-visible { outline: 3px solid var(--arc); outline-offset: 2px; }
+
+.app {
+  height: 100dvh;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  grid-template-areas: "bar" "gauge" "panel";
+  gap: 10px;
+  padding-top: max(10px, env(safe-area-inset-top, 0px));
+  padding-bottom: max(12px, env(safe-area-inset-bottom, 0px));
+  padding-left: max(14px, env(safe-area-inset-left, 0px));
+  padding-right: max(14px, env(safe-area-inset-right, 0px));
+}
+@media (orientation: landscape) and (min-aspect-ratio: 5/4) {
+  .app {
+    grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+    grid-template-areas: "gauge bar" "gauge panel";
+    column-gap: 24px;
+  }
+  .panel { align-self: center; }
+}
+
+/* Kopfleiste */
+.bar { grid-area: bar; display: flex; align-items: center; gap: 8px; min-width: 0; }
+.spacer { flex: 1; }
+.seg { display: inline-flex; padding: 3px; gap: 2px; border-radius: 10px; background: var(--btn); }
+.seg button {
+  min-height: 42px; padding: 0 16px; border: 0; border-radius: 8px;
+  background: transparent; color: var(--muted); font-weight: 600; font-size: 15px;
+}
+.seg button[aria-pressed="true"] { background: var(--btn-on); color: var(--btn-on-ink); }
+.icon-btn {
+  width: 44px; height: 44px; flex: none; display: grid; place-items: center;
+  border: 0; border-radius: 10px; background: var(--btn); color: var(--ink);
+}
+.icon-btn svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+
+/* Zifferblatt */
+.gauge { grid-area: gauge; min-height: 0; min-width: 0; position: relative; }
+#dial { position: absolute; inset: 0; width: 100%; height: 100%; display: block; overflow: visible; }
+.face { fill: var(--face); }
+.bezel { fill: none; stroke: var(--rule); stroke-width: 2; }
+.track { fill: none; stroke: var(--rule); stroke-width: 7; }
+.live { fill: none; stroke: var(--arc); stroke-width: 7; }
+.tick { stroke: var(--scale); stroke-linecap: butt; }
+.tick.minor { stroke-width: 1.6; opacity: .65; }
+.tick.mid { stroke-width: 2.6; }
+.tick.major { stroke-width: 4.5; }
+.lbl-pace { fill: var(--scale); font: 700 31px var(--display); text-anchor: middle; dominant-baseline: central; }
+.kmh-ring { fill: none; stroke: var(--muted); stroke-width: 1.4; }
+.kmh-tick { stroke: var(--muted); stroke-width: 2.2; }
+.lbl-kmh { fill: var(--muted); font: 500 15px var(--display); text-anchor: middle; dominant-baseline: central; }
+.avg { fill: var(--ink); }
+.needle { fill: var(--needle); }
+.hub { fill: var(--face); stroke: var(--needle); stroke-width: 4; }
+.r-unit { fill: var(--scale); font: 600 13px var(--text); letter-spacing: .16em; text-anchor: middle; }
+.r-sub { fill: var(--muted); font: 500 13px var(--display); letter-spacing: .04em; text-anchor: middle; }
+.r-pace { fill: var(--ink); font: 700 74px var(--display); text-anchor: middle; font-variant-numeric: tabular-nums; }
+.r-kmh { fill: var(--ink); font: 500 23px var(--display); text-anchor: middle; font-variant-numeric: tabular-nums; }
+.r-status { fill: var(--muted); font: 600 12.5px var(--text); letter-spacing: .08em; text-anchor: middle; }
+.r-status[data-state="good"] { fill: var(--good); }
+.r-status[data-state="warn"] { fill: var(--warn); }
+.r-status[data-state="bad"] { fill: var(--bad); }
+.r-status[data-state="demo"] { fill: var(--arc); }
+#dial.stale #needle, #dial.stale .live, #dial.stale .r-pace, #dial.stale .r-kmh { opacity: .35; }
+
+/* Bordcomputer */
+.panel { grid-area: panel; container-type: inline-size; display: grid; gap: 10px; min-width: 0; }
+.stats {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
+  border-top: 1px solid var(--rule);
+}
+@container (min-width: 520px) { .stats { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+.stat { padding: 8px 0 6px; border-bottom: 1px solid var(--rule); min-width: 0; }
+.k { display: block; color: var(--muted); font: 600 11.5px/1.2 var(--text); letter-spacing: .12em; text-transform: uppercase; }
+.v { font: 700 30px/1.1 var(--display); font-variant-numeric: tabular-nums; }
+.u { color: var(--muted); font: 500 13px var(--text); margin-left: 3px; }
+.hint { margin: 0; color: var(--muted); font-size: 14.5px; text-wrap: balance; }
+
+.goal { background: var(--face); border: 1px solid var(--rule); border-radius: 12px; padding: 10px 12px; }
+.goal-empty { display: flex; align-items: center; gap: 12px; }
+.goal-empty .txt { flex: 1; min-width: 0; }
+.goal-empty strong { display: block; font-weight: 600; }
+.goal-empty span { color: var(--muted); font-size: 14px; }
+.goal-set { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; gap: 4px 12px; align-items: center; }
+.goal-set .icon-btn { background: var(--btn); }
+#gIn { display: block; margin-left: 0; white-space: nowrap; }
+.goal-gain { grid-column: 1 / -1; margin: 0; color: var(--muted); font-size: 14.5px; }
+.goal-done { grid-column: 1 / 3; font: 700 26px var(--display); }
+
+.btn {
+  min-height: 46px; padding: 0 18px; border-radius: 10px;
+  border: 1px solid var(--rule); background: var(--btn); color: var(--ink); font-weight: 600;
+}
+.btn.primary { background: var(--btn-on); color: var(--btn-on-ink); border-color: transparent; }
+
+/* Menü */
+.menu {
+  border: 1px solid var(--rule); border-radius: 12px; padding: 6px;
+  background: var(--face); color: var(--ink); min-width: 240px;
+}
+.menu::backdrop { background: rgb(0 0 0 / .35); }
+.menu button {
+  display: block; width: 100%; text-align: left; min-height: 48px; padding: 0 14px;
+  border: 0; border-radius: 8px; background: transparent; font-weight: 600;
+}
+.menu button:hover { background: var(--btn); }
+.menu button.armed { background: var(--bad); color: var(--face); }
+
+/* Ziel-Dialog */
+dialog#goalDlg {
+  border: 1px solid var(--rule); border-radius: 14px; padding: 18px;
+  background: var(--face); color: var(--ink); width: min(420px, calc(100vw - 32px));
+}
+dialog#goalDlg::backdrop { background: rgb(0 0 0 / .45); }
+#goalDlg label { display: block; font-weight: 600; margin-bottom: 8px; }
+.field { display: flex; align-items: center; gap: 8px; }
+.field input {
+  flex: 1; min-width: 0; min-height: 52px; padding: 0 12px; border-radius: 10px;
+  border: 1px solid var(--rule); background: var(--bg); color: var(--ink);
+  font: 700 28px var(--display); font-variant-numeric: tabular-nums;
+}
+.field span { font-weight: 600; color: var(--muted); }
+.err { color: var(--bad); margin: 8px 0 0; font-size: 14px; }
+.row { display: flex; flex-direction: row-reverse; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
+.row .btn { flex: 1 1 auto; }
+.row .ghost { background: transparent; }
+
+/* Hinweis-Ebene */
+.overlay {
+  position: fixed; inset: 0; z-index: 20; display: grid; place-items: center;
+  padding: max(16px, env(safe-area-inset-top, 0px)) max(16px, env(safe-area-inset-right, 0px)) max(16px, env(safe-area-inset-bottom, 0px)) max(16px, env(safe-area-inset-left, 0px));
+  background: color-mix(in srgb, var(--bg) 78%, transparent);
+  backdrop-filter: blur(6px);
+}
+.card {
+  width: 100%; max-width: 470px; max-height: 100%; overflow: auto;
+  background: var(--face); border: 1px solid var(--rule); border-radius: 16px; padding: 22px;
+}
+.card h2 { margin: 0 0 8px; font: 700 30px/1.1 var(--display); text-wrap: balance; }
+.card p, .card li { margin: 0 0 10px; }
+.card ol, .card ul { padding-left: 20px; margin: 0 0 10px; }
+.card .lead { font-size: 17px; }
+.card .small { color: var(--muted); font-size: 14px; }
+.card .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
+.card .actions .btn { flex: 1 1 140px; }
+.card code { font-size: 14px; }
+
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+</style>
+</head>
+<body>
+
+<div class="app">
+  <header class="bar">
+    <div class="seg" role="group" aria-label="Fahrzeug">
+      <button type="button" id="pBike" data-profile="bike" aria-pressed="true">Fahrrad</button>
+      <button type="button" id="pCar" data-profile="car" aria-pressed="false">Auto</button>
+    </div>
+    <span class="spacer"></span>
+    <button class="icon-btn" id="btnTheme" type="button" aria-label="Tagmodus">
+      <svg id="icoSun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2.5M12 19.5V22M2 12h2.5M19.5 12H22M4.9 4.9l1.8 1.8M17.3 17.3l1.8 1.8M4.9 19.1l1.8-1.8M17.3 6.7l1.8-1.8"/></svg>
+      <svg id="icoMoon" viewBox="0 0 24 24" hidden><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/></svg>
+    </button>
+    <button class="icon-btn" id="btnFull" type="button" aria-label="Vollbild">
+      <svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>
+    </button>
+    <button class="icon-btn" id="btnMenu" type="button" popovertarget="menu" aria-label="Menü">
+      <svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+    </button>
+  </header>
+
+  <section class="gauge">
+    <svg id="dial" viewBox="-206 -206 412 412" role="img" aria-labelledby="dialDesc">
+      <desc id="dialDesc">Rundinstrument: außen Minuten pro Strecke, innen km/h. Je weiter rechts die Nadel steht, desto schneller.</desc>
+      <circle class="face" r="197"></circle>
+      <circle class="bezel" r="197"></circle>
+      <path class="track" id="track"></path>
+      <path class="live" id="live" pathLength="1000" stroke-dasharray="0 1000"></path>
+      <g id="scale"></g>
+      <path class="avg" id="avgMark" d="M0 -190 L-6.5 -203 L6.5 -203 Z" visibility="hidden"></path>
+      <text class="r-sub" y="-36">km/h</text>
+      <g id="needle" transform="rotate(-120)"><polygon class="needle" points="-4.5,26 4.5,26 1.6,-174 -1.6,-174"></polygon></g>
+      <circle class="hub" r="11"></circle>
+      <text class="r-pace" id="rPace" y="106">–:––</text>
+      <text class="r-unit" id="rUnit" y="128">MIN / KM</text>
+      <text class="r-kmh" id="rKmh" y="156"></text>
+      <text class="r-status" id="rStatus" y="180" data-state="muted">GPS AUS</text>
+    </svg>
+  </section>
+
+  <section class="panel" aria-label="Bordcomputer">
+    <div class="stats">
+      <div class="stat"><span class="k">Strecke</span><span class="v" id="sDist">0,00</span><span class="u">km</span></div>
+      <div class="stat"><span class="k">Fahrzeit</span><span class="v" id="sTime">0:00:00</span></div>
+      <div class="stat"><span class="k">Ø Pace</span><span class="v" id="sAvgPace">–:––</span><span class="u" id="sAvgPaceU">min/km</span></div>
+      <div class="stat"><span class="k">Ø Tempo</span><span class="v" id="sAvgKmh">–</span><span class="u">km/h</span></div>
+    </div>
+    <p class="hint" id="hint"></p>
+    <div class="goal">
+      <div class="goal-empty" id="goalEmpty">
+        <div class="txt"><strong>Wann bin ich da?</strong><span>Entfernung eingeben, Ankunftszeit sehen</span></div>
+        <button class="btn" id="btnGoal" type="button">Ziel</button>
+      </div>
+      <div class="goal-set" id="goalSet" hidden>
+        <div id="gRemBox"><span class="k">Noch</span><span class="v" id="gRem">0,0</span><span class="u">km</span></div>
+        <div id="gEtaBox"><span class="k">Ankunft</span><span class="v" id="gEta">–:––</span><span class="u" id="gIn"></span></div>
+        <div class="goal-done" id="gDone" hidden>Ziel erreicht</div>
+        <button class="icon-btn" id="btnGoalEdit" type="button" aria-label="Ziel ändern">
+          <svg viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16v4zM13.5 6.5l4 4"/></svg>
+        </button>
+        <p class="goal-gain" id="gGain"></p>
+      </div>
+    </div>
+  </section>
+</div>
+
+<div id="menu" class="menu" popover>
+  <button type="button" id="mDemo">Demo starten</button>
+  <button type="button" id="mReset">Strecke zurücksetzen</button>
+  <button type="button" id="mInfo">So funktioniert das Paceometer</button>
+</div>
+
+<dialog id="goalDlg">
+  <form method="dialog" id="goalForm">
+    <label for="goalKm">Entfernung bis zum Ziel</label>
+    <div class="field"><input id="goalKm" name="goalKm" type="text" inputmode="decimal" autocomplete="off" placeholder="z. B. 12,5"><span>km</span></div>
+    <p class="err" id="goalErr" hidden>Bitte eine Zahl größer als 0 eingeben.</p>
+    <div class="row">
+      <button class="btn primary" type="submit" value="ok">Übernehmen</button>
+      <button class="btn ghost" type="submit" value="cancel">Abbrechen</button>
+      <button class="btn ghost" type="submit" value="clear" id="goalClear">Ziel löschen</button>
+    </div>
+  </form>
+</dialog>
+
+<div class="overlay" id="overlay" hidden>
+  <div class="card" role="dialog" aria-modal="true" aria-label="Paceometer">
+
+    <section id="ovStart" hidden>
+      <h2>Paceometer</h2>
+      <p class="lead">Zeigt beim Fahren nicht km/h, sondern wie lange ein Kilometer dauert. So sieht man direkt, was schneller fahren an Zeit bringt.</p>
+      <p class="small">Chrome fragt gleich nach dem Standort. Solange das Paceometer offen ist, bleibt das Display an.</p>
+      <div class="actions">
+        <button class="btn primary" type="button" data-act="start">Start</button>
+        <button class="btn" type="button" data-act="demo">Demo ansehen</button>
+      </div>
+    </section>
+
+    <section id="ovInsecure" hidden>
+      <h2>Standort braucht https</h2>
+      <p>Chrome gibt den Standort nur an Seiten weiter, die über eine sichere https-Adresse geladen wurden. Diese Seite ist gerade <strong id="ovProto">als lokale Datei</strong> geöffnet. Deshalb lehnt Chrome ohne Rückfrage ab und meldet „User denied Geolocation“.</p>
+      <p>Lösung: das Paceometer über seine https-Adresse öffnen und im Chrome-Menü „Zum Startbildschirm hinzufügen“ wählen. Dann startet es wie eine App, im Vollbild und auch ohne Netz.</p>
+      <div class="actions">
+        <button class="btn" type="button" data-act="demo">Demo ansehen</button>
+      </div>
+    </section>
+
+    <section id="ovDenied" hidden>
+      <h2>Standort ist gesperrt</h2>
+      <p>Chrome hat den Standortzugriff abgelehnt<span id="ovErrMsg"></span>. So wird er freigegeben:</p>
+      <ol>
+        <li>In Chrome auf das Symbol links neben der Adresse tippen, dann „Berechtigungen“ und „Standort“ auf „Zulassen“ stellen.</li>
+        <li>In den Android-Einstellungen unter Apps › Chrome › Berechtigungen › Standort „Nur während der Nutzung der App zulassen“ wählen und „Genauen Standort verwenden“ einschalten.</li>
+        <li>Prüfen, ob der Standort im Schnellmenü eingeschaltet ist.</li>
+      </ol>
+      <p>Danach die Seite neu laden.</p>
+      <div class="actions">
+        <button class="btn primary" type="button" data-act="reload">Neu laden</button>
+        <button class="btn" type="button" data-act="demo">Demo ansehen</button>
+      </div>
+    </section>
+
+    <section id="ovUnsupported" hidden>
+      <h2>Kein Standort verfügbar</h2>
+      <p>Dieser Browser bietet keinen Standortzugriff an. Chrome auf Android kann es.</p>
+      <div class="actions">
+        <button class="btn" type="button" data-act="demo">Demo ansehen</button>
+      </div>
+    </section>
+
+    <section id="ovInfo" hidden>
+      <h2>So funktioniert das Paceometer</h2>
+      <p>Außen stehen große Zahlen: Minuten pro Kilometer beim Fahrrad, Minuten pro 10 Kilometer beim Auto. Innen stehen klein die passenden km/h. Je weiter rechts die Nadel steht, desto schneller.</p>
+      <p>Die Skala ist gleichmäßig in Zeit eingeteilt. Darum rücken hohe Geschwindigkeiten eng zusammen: Von 100 auf 130 km/h spart man auf 10 km nur 1:23 Minuten, von 30 auf 50 km/h dagegen 8 Minuten. Mit dem Rad bringt der Schritt von 15 auf 20 km/h eine Minute pro Kilometer, von 30 auf 35 km/h nur noch 17 Sekunden.</p>
+      <ul>
+        <li><strong>Ziel:</strong> Entfernung eintragen, dann steht dort die Ankunftszeit beim aktuellen Tempo und was 5 bzw. 10 km/h mehr bringen würden.</li>
+        <li><strong>Strecke und Fahrzeit</strong> zählen nur, solange man sich bewegt. Nach 4 Stunden Pause beginnt eine neue Fahrt. Das Dreieck am Rand zeigt die Durchschnitts-Pace.</li>
+        <li><strong>Als App:</strong> Im Chrome-Menü „Zum Startbildschirm hinzufügen“. Dann startet das Paceometer im Vollbild und funktioniert auch ohne Netz.</li>
+        <li><strong>Display:</strong> Bleibt an, solange das Paceometer im Vordergrund ist. Bei ausgeschaltetem Bildschirm misst Chrome nicht weiter; die Lücke wird danach als Luftlinie nachgetragen.</li>
+      </ul>
+      <p class="small">Nur mit fester Halterung nutzen und während der Fahrt nicht bedienen.</p>
+      <div class="actions">
+        <button class="btn primary" type="button" data-act="close">Schließen</button>
+      </div>
+    </section>
+
+  </div>
+</div>
+
+<script>
+(() => {
+  "use strict";
+
+  const $ = (id) => document.getElementById(id);
+  const SVGNS = "http://www.w3.org/2000/svg";
+  const STORE_KEY = "paceometer.v1";
+  const START = -120;          // Skalenanfang in Grad (0 = 12 Uhr, im Uhrzeigersinn)
+  const SWEEP = 240;           // Skalenumfang in Grad
+  const NEW_TRIP_AFTER = 4 * 3600 * 1000;
+
+  // Pace-Angaben in Sekunden pro Bezugsstrecke (unitKm).
+  const PROFILES = {
+    bike: {
+      unitKm: 1, unit: "min/km", unitCaps: "MIN / KM", perText: "je km",
+      paceMax: 480, paceMin: 90, minor: 10, mid: 30, major: 60,
+      kmh: [8, 10, 12, 15, 20, 25, 30, 40],
+      stopKmh: 3, deltaKmh: 5, kmhDigits: 1, tau: 2,
+      demoGoalKm: 18,
+      restHint: "Große Zahlen: Minuten je km. Je weiter rechts die Nadel, desto schneller.",
+    },
+    car: {
+      unitKm: 10, unit: "min/10 km", unitCaps: "MIN / 10 KM", perText: "je 10 km",
+      paceMax: 1200, paceMin: 240, minor: 30, mid: 60, major: 120,
+      kmh: [30, 40, 50, 60, 70, 80, 100, 130],
+      stopKmh: 5, deltaKmh: 10, kmhDigits: 0, tau: 2,
+      demoGoalKm: 60,
+      restHint: "Große Zahlen: Minuten je 10 km. Je weiter rechts die Nadel, desto schneller.",
+    },
+  };
+
+  // ---------- Zustand ----------
+  const S = { profile: "bike", theme: null, trip: { dist: 0, moving: 0 }, goal: null };
+  const live = {
+    running: false, watchId: null, error: null,
+    lastFix: null, lastFixAt: 0, hist: [], acc: null,
+    kmh: null, moving: false,
+  };
+  let demo = null;
+  let wakeLock = null;
+
+  const prof = () => PROFILES[S.profile];
+  const trip = () => (demo ? demo.trip : S.trip);
+  const goal = () => (demo ? demo.goal : S.goal);
+
+  function load() {
+    try {
+      const raw = localStorage.getItem(STORE_KEY);
+      if (!raw) return;
+      const d = JSON.parse(raw);
+      if (d.profile in PROFILES) S.profile = d.profile;
+      if (d.theme === "light" || d.theme === "dark") S.theme = d.theme;
+      const fresh = typeof d.savedAt === "number" && Date.now() - d.savedAt < NEW_TRIP_AFTER;
+      if (fresh && d.trip && isFinite(d.trip.dist) && isFinite(d.trip.moving)) {
+        S.trip = { dist: d.trip.dist, moving: d.trip.moving };
+        if (d.goal && isFinite(d.goal.km) && isFinite(d.goal.at)) S.goal = { km: d.goal.km, at: d.goal.at };
+      }
+    } catch (e) { /* ohne Speicher geht es auch */ }
+  }
+  let saveTimer = null;
+  function save() {
+    clearTimeout(saveTimer); saveTimer = null;
+    try {
+      localStorage.setItem(STORE_KEY, JSON.stringify({
+        profile: S.profile, theme: S.theme, trip: S.trip, goal: S.goal, savedAt: Date.now(),
+      }));
+    } catch (e) { /* egal */ }
+  }
+  function saveSoon() { if (!saveTimer) saveTimer = setTimeout(save, 5000); }
+
+  // ---------- Formate ----------
+  const nfCache = {};
+  const fmtNum = (x, d) => (nfCache[d] ||= new Intl.NumberFormat("de-DE", { minimumFractionDigits: d, maximumFractionDigits: d })).format(x);
+  const mmss = (sec) => { const s = Math.round(sec); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; };
+  const fmtPace = (sec) => (sec == null || !isFinite(sec) || sec >= 6000 ? "–:––" : mmss(sec));
+  const fmtHMS = (sec) => {
+    const s = Math.floor(sec), p = (n) => String(n).padStart(2, "0");
+    return `${Math.floor(s / 3600)}:${p(Math.floor(s / 60) % 60)}:${p(s % 60)}`;
+  };
+  const fmtIn = (sec) => {
+    const m = Math.round(sec / 60);
+    if (m < 1) return "in unter 1 min";
+    if (m < 60) return `in ${m} min`;
+    return `in ${Math.floor(m / 60)}:${String(m % 60).padStart(2, "0")} h`;
+  };
+  const fmtGain = (sec) => (sec < 59.5 ? `${Math.round(sec)} s` : `${mmss(sec)} min`);
+  const fmtClock = (ms) => new Date(ms).toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" });
+
+  // ---------- Geometrie ----------
+  const polar = (r, deg) => { const a = deg * Math.PI / 180; return [r * Math.sin(a), -r * Math.cos(a)]; };
+  const paceOf = (kmh, P) => P.unitKm * 3600 / kmh;
+  function angleForPace(p, P) {
+    const f = (P.paceMax - p) / (P.paceMax - P.paceMin);
+    return START + SWEEP * Math.min(1, Math.max(0, f));
+  }
+  function arcPath(r, a0, a1) {
+    const [x0, y0] = polar(r, a0), [x1, y1] = polar(r, a1);
+    return `M${x0.toFixed(2)} ${y0.toFixed(2)} A${r} ${r} 0 ${a1 - a0 > 180 ? 1 : 0} 1 ${x1.toFixed(2)} ${y1.toFixed(2)}`;
+  }
+  function el(name, attrs, parent, text) {
+    const n = document.createElementNS(SVGNS, name);
+    for (const k in attrs) n.setAttribute(k, attrs[k]);
+    if (text != null) n.textContent = text;
+    parent.appendChild(n);
+    return n;
+  }
+
+  function buildScale() {
+    const P = prof();
+    const g = $("scale");
+    g.replaceChildren();
+    const ring = arcPath(189, START, START + SWEEP);
+    $("track").setAttribute("d", ring);
+    $("live").setAttribute("d", ring);
+    // Pace-Skala außen
+    for (let p = P.paceMin; p <= P.paceMax; p += P.minor) {
+      const cls = p % P.major === 0 ? "major" : p % P.mid === 0 ? "mid" : "minor";
+      const len = cls === "major" ? 20 : cls === "mid" ? 14 : 8;
+      const a = angleForPace(p, P);
+      const [x1, y1] = polar(182, a), [x2, y2] = polar(182 - len, a);
+      el("line", { class: `tick ${cls}`, x1, y1, x2, y2 }, g);
+      if (cls === "major") {
+        const [lx, ly] = polar(143, a);
+        el("text", { class: "lbl-pace", x: lx, y: ly }, g, String(p / 60));
+      }
+    }
+    // km/h-Ring innen
+    el("path", { class: "kmh-ring", d: arcPath(120, START, START + SWEEP) }, g);
+    for (const v of P.kmh) {
+      const a = angleForPace(paceOf(v, P), P);
+      const [x1, y1] = polar(120, a), [x2, y2] = polar(111, a), [lx, ly] = polar(99, a);
+      el("line", { class: "kmh-tick", x1, y1, x2, y2 }, g);
+      el("text", { class: "lbl-kmh", x: lx, y: ly }, g, String(v));
+    }
+    $("rUnit").textContent = P.unitCaps;
+    $("sAvgPaceU").textContent = P.unit;
+  }
+
+  // ---------- GPS ----------
+  function haversine(a, b) {
+    const R = 6371, k = Math.PI / 180;
+    const dLat = (b.lat - a.lat) * k, dLon = (b.lon - a.lon) * k;
+    const h = Math.sin(dLat / 2) ** 2 + Math.cos(a.lat * k) * Math.cos(b.lat * k) * Math.sin(dLon / 2) ** 2;
+    return 2 * R * Math.asin(Math.min(1, Math.sqrt(h)));
+  }
+
+  // Ersatz, falls das Gerät keine Geschwindigkeit liefert: Strecke über die letzten Sekunden.
+  function speedFromPositions() {
+    const h = live.hist;
+    if (h.length < 2) return null;
+    const a = h[0], b = h[h.length - 1];
+    const dt = (b.t - a.t) / 1000;
+    if (dt < 2) return null;
+    const dKm = haversine(a, b);
+    if (dKm * 1000 < (a.acc + b.acc) / 2) return 0;
+    return dKm / (dt / 3600);
+  }
+
+  function onFix(f) {
+    const P = prof();
+    const prev = live.lastFix;
+    if (prev && f.t <= prev.t) return;
+    live.acc = f.acc;
+    live.lastFixAt = performance.now();
+    live.error = null;
+
+    live.hist.push(f);
+    while (live.hist.length > 2 && f.t - live.hist[0].t > 8000) live.hist.shift();
+
+    let v = f.kmh;
+    if (v == null) v = speedFromPositions();
+    if (v != null && (v < 0 || v > 300)) v = null;   // Ausreißer
+    f.kmh = v;
+
+    const dt = prev ? (f.t - prev.t) / 1000 : 0;
+    if (v != null) {
+      if (live.kmh == null || dt > 10) live.kmh = v;
+      else live.kmh += (1 - Math.exp(-dt / P.tau)) * (v - live.kmh);
+    }
+    const k = live.kmh ?? 0;
+    live.moving = live.moving ? k >= P.stopKmh : k >= P.stopKmh + 1;
+
+    if (prev) {
+      const t = trip();
+      if (dt <= 10) {
+        if (v != null && v >= P.stopKmh) {
+          const vPrev = prev.kmh ?? v;
+          t.dist += ((vPrev + v) / 2) * dt / 3600;
+          t.moving += dt;
+        }
+      } else {
+        // Lücke, z. B. Bildschirm war aus: Luftlinie nachtragen
+        const d = haversine(prev, f);
+        const vGap = d / (dt / 3600);
+        if (f.acc <= 50 && vGap >= P.stopKmh && vGap < 250) { t.dist += d; t.moving += dt; }
+      }
+    }
+    live.lastFix = f;
+    if (!demo) saveSoon();
+    render();
+  }
+
+  function onGeo(pos) {
+    if (demo) return;
+    const c = pos.coords;
+    onFix({
+      t: pos.timestamp, lat: c.latitude, lon: c.longitude, acc: c.accuracy,
+      kmh: c.speed != null && isFinite(c.speed) ? c.speed * 3.6 : null,
+    });
+  }
+
+  function onGeoError(err) {
+    if (err.code === 1) {
+      live.error = "denied";
+      stopGps();
+      showOverlay(locatable() ? "denied" : "insecure", err.message);
+    } else {
+      live.error = err.code === 2 ? "unavailable" : "timeout";
+    }
+    render();
+  }
+
+  // Lokal geöffnete Dateien (file://, content://) gelten formal als sicher, bekommen aber nie Standort.
+  const locatable = () => window.isSecureContext && /^https?:$/.test(location.protocol);
+
+  function startGps() {
+    if (!locatable()) { showOverlay("insecure"); return; }
+    if (!("geolocation" in navigator)) { showOverlay("unsupported"); return; }
+    if (live.watchId != null) return;
+    live.running = true;
+    live.error = null;
+    live.watchId = navigator.geolocation.watchPosition(onGeo, onGeoError, {
+      enableHighAccuracy: true, maximumAge: 0, timeout: 20000,
+    });
+    keepAwake();
+    render();
+  }
+  function stopGps() {
+    if (live.watchId != null) navigator.geolocation.clearWatch(live.watchId);
+    live.watchId = null;
+    live.running = false;
+  }
+  function resetLive() {
+    live.lastFix = null; live.lastFixAt = 0; live.hist = []; live.kmh = null; live.moving = false; live.acc = null;
+  }
+
+  async function keepAwake() {
+    if (!("wakeLock" in navigator) || wakeLock || document.visibilityState !== "visible") return;
+    try {
+      wakeLock = await navigator.wakeLock.request("screen");
+      wakeLock.addEventListener("release", () => { wakeLock = null; });
+    } catch (e) { wakeLock = null; }
+  }
+
+  // ---------- Demo ----------
+  function demoSpeed(t) {
+    const car = S.profile === "car";
+    let v = car
+      ? 88 + 34 * Math.sin(t / 23) + 9 * Math.sin(t / 6.7 + 1)
+      : 23 + 7 * Math.sin(t / 17) + 3 * Math.sin(t / 5.3 + 1);
+    v += (Math.random() - 0.5) * (car ? 2 : 0.8);
+    const cyc = t % 100;              // alle 100 s eine Ampel
+    if (cyc > 78) {
+      const f = cyc < 84 ? 1 - (cyc - 78) / 6 : cyc < 92 ? 0 : (cyc - 92) / 8;
+      v *= f;
+    }
+    return Math.max(0, v);
+  }
+  function demoTick() {
+    const t = (performance.now() - demo.t0) / 1000 + 8;
+    const v = demoSpeed(t);
+    demo.lat += (v / 3.6) / 111320;
+    onFix({ t: Date.now(), lat: demo.lat, lon: 8.77, acc: 4, kmh: v });
+  }
+  function startDemo() {
+    hideOverlay();
+    if (demo) return;
+    resetLive();
+    demo = {
+      t0: performance.now(), lat: 50.81,
+      trip: { dist: 0, moving: 0 },
+      goal: { km: prof().demoGoalKm, at: 0 },
+    };
+    demo.timer = setInterval(demoTick, 1000);
+    demoTick();
+    keepAwake();
+    $("mDemo").textContent = "Demo beenden";
+    render();
+  }
+  function stopDemo() {
+    if (!demo) return;
+    clearInterval(demo.timer);
+    demo = null;
+    resetLive();
+    $("mDemo").textContent = "Demo starten";
+    render();
+  }
+
+  // ---------- Anzeige ----------
+  function gpsState() {
+    if (demo) return ["demo", "DEMO"];
+    if (live.error === "denied") return ["bad", "STANDORT GESPERRT"];
+    if (!live.running) return ["muted", "GPS AUS"];
+    if (!live.lastFixAt) return ["warn", live.error === "unavailable" ? "KEIN GPS-EMPFANG" : "SUCHE GPS …"];
+    if (performance.now() - live.lastFixAt > 5000) return ["bad", "KEIN GPS-SIGNAL"];
+    const a = Math.max(1, Math.round(live.acc));
+    return [a <= 15 ? "good" : a <= 40 ? "warn" : "bad", `GPS ±${a} m`];
+  }
+
+  function avgKmh(t) {
+    return t.moving >= 20 && t.dist > 0.02 ? t.dist / (t.moving / 3600) : null;
+  }
+
+  function render() {
+    const P = prof(), t = trip(), g = goal();
+    const now = performance.now();
+
+    // veraltetes Signal: nach 5 s abblenden, nach 15 s verwerfen
+    const age = live.lastFixAt ? now - live.lastFixAt : 0;
+    if (!demo && live.lastFixAt && age > 15000 && live.kmh != null) { live.kmh = null; live.moving = false; }
+    $("dial").classList.toggle("stale", !demo && live.lastFixAt > 0 && age > 5000);
+
+    const [state, text] = gpsState();
+    const st = $("rStatus");
+    st.textContent = text;
+    st.dataset.state = state;
+
+    const k = live.kmh;
+    const moving = live.moving && k > 0;
+    $("rPace").textContent = moving ? fmtPace(paceOf(k, P)) : "–:––";
+    $("rKmh").textContent = moving ? `${fmtNum(k, P.kmhDigits)} km/h` : k != null ? "Stillstand" : "";
+
+    // Bordcomputer
+    const avg = avgKmh(t);
+    $("sDist").textContent = fmtNum(t.dist, t.dist < 100 ? 2 : 1);
+    $("sTime").textContent = fmtHMS(t.moving);
+    $("sAvgPace").textContent = avg ? fmtPace(paceOf(avg, P)) : "–:––";
+    $("sAvgKmh").textContent = avg ? fmtNum(avg, P.kmhDigits) : "–";
+    const mark = $("avgMark");
+    if (avg) {
+      mark.setAttribute("transform", `rotate(${angleForPace(paceOf(avg, P), P).toFixed(2)})`);
+      mark.setAttribute("visibility", "visible");
+    } else mark.setAttribute("visibility", "hidden");
+
+    // Ziel
+    const hint = $("hint");
+    $("goalEmpty").hidden = !!g;
+    $("goalSet").hidden = !g;
+    if (!g) {
+      hint.hidden = false;
+      hint.textContent = moving
+        ? `${P.deltaKmh} km/h schneller: ${fmtGain(P.unitKm * 3600 * (1 / k - 1 / (k + P.deltaKmh)))} weniger ${P.perText}`
+        : P.restHint;
+    } else {
+      hint.hidden = true;
+      const rem = Math.max(0, g.km - (t.dist - g.at));
+      const done = rem < 0.05;
+      $("gRemBox").hidden = done;
+      $("gEtaBox").hidden = done;
+      $("gDone").hidden = !done;
+      $("gRem").textContent = fmtNum(rem, 1);
+      const basis = moving ? k : avg;
+      const gain = $("gGain");
+      if (done) {
+        gain.textContent = `${fmtNum(g.km, 1)} km geschafft`;
+      } else if (basis) {
+        const secs = rem / basis * 3600;
+        $("gEta").textContent = fmtClock(Date.now() + secs * 1000);
+        $("gIn").textContent = fmtIn(secs) + (moving ? "" : " (Ø)");
+        const saved = rem * 3600 * (1 / basis - 1 / (basis + P.deltaKmh));
+        gain.textContent = `${P.deltaKmh} km/h schneller: ${fmtGain(saved)} früher da`;
+      } else {
+        $("gEta").textContent = "–:––";
+        $("gIn").textContent = "";
+        gain.textContent = "Ankunftszeit erscheint, sobald es losgeht.";
+      }
+    }
+  }
+
+  // Nadel mit kritisch gedämpfter Feder, damit sie ruhig wie ein echtes Instrument läuft
+  const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)");
+  let needleDeg = START, needleVel = 0, lastFrame = performance.now();
+  function frame(now) {
+    const elapsed = (now - lastFrame) / 1000;
+    lastFrame = now;
+    const P = prof();
+    const target = live.moving && live.kmh > 0 ? angleForPace(paceOf(live.kmh, P), P) : START;
+    if (reduceMotion.matches || elapsed > 2) { needleDeg = target; needleVel = 0; }
+    else {
+      // in kleinen Schritten rechnen, damit die Feder auch bei seltenen Frames stabil bleibt
+      const w = 6;
+      for (let left = elapsed; left > 0; left -= 0.016) {
+        const dt = Math.min(0.016, left);
+        needleVel += (w * w * (target - needleDeg) - 2 * w * needleVel) * dt;
+        needleDeg += needleVel * dt;
+      }
+    }
+    if (Math.abs(target - needleDeg) > 0.01 || Math.abs(needleVel) > 0.01 || !frame.drawn) {
+      $("needle").setAttribute("transform", `rotate(${needleDeg.toFixed(2)})`);
+      const frac = Math.max(0, (needleDeg - START) / SWEEP) * 1000;
+      $("live").setAttribute("stroke-dasharray", `${frac.toFixed(1)} 1000`);
+      frame.drawn = true;
+    }
+    requestAnimationFrame(frame);
+  }
+
+  // ---------- Hinweis-Ebene ----------
+  const OVERLAYS = { start: "ovStart", insecure: "ovInsecure", denied: "ovDenied", unsupported: "ovUnsupported", info: "ovInfo" };
+  function showOverlay(kind, msg) {
+    for (const k in OVERLAYS) $(OVERLAYS[k]).hidden = k !== kind;
+    if (kind === "insecure") {
+      const p = location.protocol;
+      $("ovProto").textContent = p === "file:" ? "als lokale Datei" : p === "content:" ? "als Datei aus dem Speicher" : `über ${p.replace(":", "")} statt https`;
+    }
+    if (kind === "denied") $("ovErrMsg").textContent = msg ? ` („${msg}“)` : "";
+    $("overlay").hidden = false;
+  }
+  function hideOverlay() { $("overlay").hidden = true; }
+
+  function wantsFullscreen() {
+    return matchMedia("(pointer: coarse)").matches
+      && !matchMedia("(display-mode: fullscreen), (display-mode: standalone)").matches;
+  }
+  function toggleFullscreen(force) {
+    if (!document.fullscreenEnabled) return;
+    if (document.fullscreenElement && force !== true) document.exitFullscreen().catch(() => {});
+    else if (!document.fullscreenElement) document.documentElement.requestFullscreen({ navigationUI: "hide" }).catch(() => {});
+  }
+
+  // ---------- Thema ----------
+  const darkQuery = matchMedia("(prefers-color-scheme: dark)");
+  const effectiveTheme = () => S.theme || (darkQuery.matches ? "dark" : "light");
+  function applyTheme() {
+    const root = document.documentElement;
+    if (S.theme) root.dataset.theme = S.theme; else delete root.dataset.theme;
+    const dark = effectiveTheme() === "dark";
+    $("icoSun").hidden = !dark;
+    $("icoMoon").hidden = dark;
+    $("btnTheme").setAttribute("aria-label", dark ? "Tagmodus" : "Nachtmodus");
+    const bg = getComputedStyle(root).getPropertyValue("--bg").trim();
+    document.querySelector('meta[name="theme-color"]').setAttribute("content", bg);
+  }
+
+  function setProfile(key) {
+    S.profile = key;
+    $("pBike").setAttribute("aria-pressed", String(key === "bike"));
+    $("pCar").setAttribute("aria-pressed", String(key === "car"));
+    buildScale();
+    render();
+    save();
+  }
+
+  // ---------- Bedienung ----------
+  document.querySelectorAll(".seg button").forEach((b) => b.addEventListener("click", () => setProfile(b.dataset.profile)));
+  $("btnTheme").addEventListener("click", () => {
+    S.theme = effectiveTheme() === "dark" ? "light" : "dark";
+    applyTheme();
+    save();
+  });
+  darkQuery.addEventListener("change", applyTheme);
+  $("btnFull").addEventListener("click", () => toggleFullscreen());
+  if (!document.fullscreenEnabled) $("btnFull").hidden = true;
+
+  $("overlay").addEventListener("click", (e) => {
+    const act = e.target.closest("[data-act]")?.dataset.act;
+    if (act === "start") {
+      hideOverlay();
+      if (wantsFullscreen()) toggleFullscreen(true);
+      startGps();
+    } else if (act === "demo") startDemo();
+    else if (act === "reload") location.reload();
+    else if (act === "close") hideOverlay();
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && !$("ovInfo").hidden) hideOverlay();
+  });
+
+  const menu = $("menu");
+  $("mDemo").addEventListener("click", () => { menu.hidePopover(); demo ? stopDemo() : startDemo(); });
+  $("mInfo").addEventListener("click", () => { menu.hidePopover(); showOverlay("info"); });
+  const resetBtn = $("mReset");
+  let resetArmed = null;
+  resetBtn.addEventListener("click", () => {
+    if (!resetArmed) {
+      resetBtn.textContent = "Wirklich zurücksetzen?";
+      resetBtn.classList.add("armed");
+      resetArmed = setTimeout(disarm, 4000);
+      return;
+    }
+    disarm();
+    const t = trip();
+    t.dist = 0; t.moving = 0;
+    if (demo) demo.goal = null; else S.goal = null;
+    save();
+    render();
+    menu.hidePopover();
+  });
+  function disarm() {
+    clearTimeout(resetArmed); resetArmed = null;
+    resetBtn.textContent = "Strecke zurücksetzen";
+    resetBtn.classList.remove("armed");
+  }
+  menu.addEventListener("toggle", (e) => { if (e.newState === "closed") disarm(); });
+
+  const dlg = $("goalDlg");
+  function openGoal() {
+    const g = goal();
+    $("goalKm").value = g ? fmtNum(Math.max(0, g.km - (trip().dist - g.at)), 1) : "";
+    $("goalErr").hidden = true;
+    $("goalClear").hidden = !g;
+    dlg.showModal();
+    $("goalKm").focus();
+  }
+  $("btnGoal").addEventListener("click", openGoal);
+  $("btnGoalEdit").addEventListener("click", openGoal);
+  $("goalForm").addEventListener("submit", (e) => {
+    const action = e.submitter ? e.submitter.value : "ok";
+    if (action === "cancel") return;
+    if (action === "clear") {
+      if (demo) demo.goal = null; else S.goal = null;
+    } else {
+      const km = parseFloat($("goalKm").value.replace(/\s/g, "").replace(",", "."));
+      if (!(km > 0 && km < 100000)) { e.preventDefault(); $("goalErr").hidden = false; return; }
+      const g = { km, at: trip().dist };
+      if (demo) demo.goal = g; else S.goal = g;
+    }
+    save();
+    render();
+  });
+
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") { if (live.running || demo) keepAwake(); }
+    else save();
+  });
+  window.addEventListener("pagehide", save);
+
+  // ---------- Start ----------
+  load();
+  applyTheme();
+  setProfile(S.profile);
+  requestAnimationFrame(frame);
+  setInterval(render, 1000);
+
+  (async () => {
+    if (location.hash === "#demo") return startDemo();
+    if (!locatable()) return showOverlay("insecure");
+    if (!("geolocation" in navigator)) return showOverlay("unsupported");
+    let state = "prompt";
+    try { state = (await navigator.permissions.query({ name: "geolocation" })).state; } catch (e) { /* unbekannt */ }
+    if (state === "granted") startGps();
+    else if (state === "denied") { live.error = "denied"; render(); showOverlay("denied"); }
+    else showOverlay("start");
+  })();
+
+  if ("serviceWorker" in navigator && window.isSecureContext && location.protocol !== "file:") {
+    navigator.serviceWorker.register("sw.js").catch(() => {});
+  }
+})();
+</script>
+</body>
+</html>
